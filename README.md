@@ -1,11 +1,11 @@
 > [!IMPORTANT]
 > **The Manager UI (web dashboard) is no longer being developed.**
-> Its development has stopped in favour of [CamStack](https://camstack-docs.zentik.app), which now
+> Its development has stopped in favour of [Dominevo](https://dominevo.app), which now
 > covers camera management, live streaming, events and recordings for Reolink devices, built on top
 > of this same library. The Manager UI stays in the repository as-is and receives no new features
 > or fixes.
 > The **library** (`@apocaliss92/nodelink-js`) is still actively maintained.
-> Reolink in CamStack: https://camstack-docs.zentik.app/docs/camera-settings/reolink
+> Reolink in Dominevo: https://dominevo.app/docs/camera-settings/reolink
 
 <p align="center">
   <img src="app/client/public/brand/logo-wide-light.svg" alt="Nodelink.js" width="420">

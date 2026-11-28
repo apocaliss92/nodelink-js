@@ -5,7 +5,7 @@
  *
  * Every download entry point in this library returns `Promise<Buffer>`, so a
  * consumer could not begin until the last byte had landed. Downstream
- * (CamStack) that meant a clip was downloaded whole, muxed, read back and
+ * (Dominevo) that meant a clip was downloaded whole, muxed, read back and
  * base64'd before a single frame could be shown — measured 7.9 s for a 1.8 MB
  * clip through a Home Hub's shared session.
  *
