@@ -29,7 +29,7 @@ export const NEWS_ITEMS: NewsItem[] = [
       <div className="space-y-2 text-sm text-[var(--color-foreground-muted)]">
         <p>
           Development of this Manager UI has stopped. Camera management, live streaming, events
-          and recordings for Reolink devices continue in CamStack, built on the same library.
+          and recordings for Reolink devices continue in Dominevo, built on the same library.
         </p>
         <p>
           This version keeps working as it is, but it will receive no new features or fixes.
@@ -37,12 +37,12 @@ export const NEWS_ITEMS: NewsItem[] = [
         </p>
         <p>
           <a
-            href="https://camstack-docs.zentik.app/docs/camera-settings/reolink"
+            href="https://dominevo.app/docs/camera-settings/reolink"
             target="_blank"
             rel="noopener noreferrer"
             className="text-[var(--color-brand)] hover:underline"
           >
-            Reolink in CamStack →
+            Reolink in Dominevo →
           </a>
         </p>
       </div>
