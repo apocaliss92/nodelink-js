@@ -608,6 +608,23 @@ export const isDualLenseModel = (model: string): boolean => {
 };
 
 /**
+ * True when the cmd_id 199 SupportInfo carries the firmware "binocular" flag
+ * (`binoCfg > 0`) on its per-channel item (the one holding `ledCtrl`).
+ * This is the authoritative dual-sensor signal; model names are the fallback.
+ */
+export const supportHasBinoCfg = (support: unknown): boolean => {
+  const items = (support as { items?: unknown } | null | undefined)?.items;
+  if (!Array.isArray(items)) return false;
+  const item = items.find(
+    (it) => typeof it === "object" && it !== null && "ledCtrl" in it,
+  );
+  const raw = item ? (item as { binoCfg?: unknown }).binoCfg : undefined;
+  if (typeof raw === "number") return raw > 0;
+  if (typeof raw === "string") return Number(raw) > 0;
+  return false;
+};
+
+/**
  * Exact type values that indicate NVR/Hub devices.
  * These are checked with exact case-insensitive match.
  */
@@ -13828,24 +13845,7 @@ export class ReolinkBaichuanApi {
     // Reolink Duo 3 (which exposes a single logical channel despite having
     // two physical lenses). The model-name match list above stays as a
     // fallback for older firmwares that pre-date the binoCfg field.
-    const supportItemForChannel = (() => {
-      if (!supportInfo) return undefined;
-      const items = (supportInfo as { items?: Array<Record<string, unknown>> })
-        .items;
-      if (!Array.isArray(items)) return undefined;
-      return items.find(
-        (it) => typeof it === "object" && it !== null && "ledCtrl" in it,
-      );
-    })();
-    const binoCfgRaw = supportItemForChannel
-      ? (supportItemForChannel as { binoCfg?: unknown }).binoCfg
-      : undefined;
-    const hasBinoCfgFlag =
-      typeof binoCfgRaw === "number"
-        ? binoCfgRaw > 0
-        : typeof binoCfgRaw === "string"
-          ? Number(binoCfgRaw) > 0
-          : false;
+    const hasBinoCfgFlag = supportHasBinoCfg(supportInfo);
 
     // Consider it dual lens if any signal fires:
     //   - explicit firmware binoCfg flag (most reliable)

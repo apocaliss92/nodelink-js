@@ -1,0 +1,6 @@
+{
+  "_status": "SYNTHETIC - unverified - replace with a capture",
+  "_derivedFrom": "A real NVR / home hub with 2 cameras attached: channelNum=2, no dual-lens model, no binoCfg flag.",
+  "deviceInfo": { "type": "Reolink Home Hub" },
+  "support": { "channelNum": 2, "items": [{ "ledCtrl": 0, "binoCfg": 0 }] }
+}

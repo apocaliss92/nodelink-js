@@ -3,7 +3,9 @@ import type { Logger } from "../debug/DebugConfig";
 import { BC_CLASS_MODERN_20, BC_CLASS_MODERN_24 } from "../protocol/constants";
 import {
   isDualLenseModel,
+  isNvrHubModel,
   ReolinkBaichuanApi,
+  supportHasBinoCfg,
 } from "./baichuan/ReolinkBaichuanApi";
 import { discoverViaUdpBroadcast, discoverViaUdpDirect } from "./discovery";
 import type { ReolinkDeviceInfo } from "./types";
@@ -114,12 +116,67 @@ export type AutoDetectResult = {
   };
   channelNum?: number;
   /**
+   * Number of physical lens streams of a `multifocal` device: 1 for a Duo
+   * (one stitched channel), 2 for a TrackMix (wide + tele on channels 0/1).
+   * Present only for `type === "multifocal"` and only when the lens topology
+   * could be read completely; absent (never a guess) if the probe failed.
+   */
+  lensCount?: number;
+  /**
    * Whether the device has a battery.
    * Use this to determine if idle disconnect should be enabled to preserve battery.
    */
   hasBattery?: boolean;
   api: ReolinkBaichuanApi; // The API instance that was successfully used for detection
 };
+
+export type MultiChannelClass = "multifocal" | "nvr" | "single";
+
+/**
+ * Classify a device from the evidence autodetect has. `multifocal` requires
+ * real dual-lens evidence (the firmware `binoCfg` flag or a dual-lens model);
+ * a bare channelNum of 2-3 is NOT evidence (it is a small NVR / home hub).
+ * An NVR/hub model always wins. Anything else with channelNum > 1 is an NVR.
+ */
+export function classifyMultiChannelDevice(input: {
+  model?: string | undefined;
+  channelNum?: number | undefined;
+  support?: unknown;
+}): MultiChannelClass {
+  const model = input.model?.trim();
+  if (isNvrHubModel(model)) return "nvr";
+  if (supportHasBinoCfg(input.support) || (model && isDualLenseModel(model))) {
+    return "multifocal";
+  }
+  const n = input.channelNum;
+  return typeof n === "number" && Number.isFinite(n) && n > 1 ? "nvr" : "single";
+}
+
+/**
+ * Lens stream count of a multifocal device via `getDualLensChannelInfo`.
+ * Returns undefined on failure, on a non-dual-lens answer, or when some
+ * channel analysis was lost (count would be wrong).
+ */
+export async function resolveLensCount(
+  api: ReolinkBaichuanApi,
+  channel = 0,
+): Promise<number | undefined> {
+  try {
+    const analysis = await api.getDualLensChannelInfo(channel);
+    if (!analysis.isDualLens) return undefined;
+    const n = analysis.channels.length;
+    if (n < 1) return undefined;
+    if (
+      analysis.streamChannelCount !== undefined &&
+      analysis.streamChannelCount !== n
+    ) {
+      return undefined;
+    }
+    return n;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Normalize UID string (trim, force uppercase, return undefined if empty).
@@ -776,19 +833,19 @@ export async function autoDetectDeviceType(
         const channelNum = capabilities?.support?.channelNum ?? 1;
         const model = deviceInfo.type?.trim();
         const normalizedModel = model ? model.trim() : undefined;
-        const isMultifocalByModel = normalizedModel ? isDualLenseModel(normalizedModel) : false;
-        const channelNumValue =
-          typeof channelNum === "string" ? Number.parseInt(channelNum, 10) : channelNum;
-        const hasDualLensChannelCount =
-          (channelNumValue === 2 || channelNumValue === 3) && Number.isFinite(channelNumValue);
-        const isMultifocal = isMultifocalByModel || hasDualLensChannelCount;
+        const klass = classifyMultiChannelDevice({
+          model: normalizedModel,
+          channelNum: Number(channelNum),
+          support: capabilities?.support,
+        });
+        const isMultifocal = klass === "multifocal";
         const hasBattery = capabilities?.capabilities?.hasBattery === true;
 
         if (isMultifocal) {
-          const detectionMethod = isMultifocalByModel ? "model match" : "channelNum fallback";
           logger?.log?.(
-            `[AutoDetect] UDP (${m}) connection successful. Detected multi-focal device (${detectionMethod}: model=${normalizedModel ?? "unknown"}, channelNum=${channelNum}, hasBattery=${hasBattery}).`,
+            `[AutoDetect] UDP (${m}) connection successful. Detected multi-focal device (model=${normalizedModel ?? "unknown"}, channelNum=${channelNum}, hasBattery=${hasBattery}).`,
           );
+          const lensCount = await resolveLensCount(udpApi);
           return {
             type: "multifocal" as const,
             transport: "udp" as const,
@@ -797,6 +854,7 @@ export async function autoDetectDeviceType(
             deviceInfo,
             ...(hostNetworkInfo ? { hostNetworkInfo } : {}),
             channelNum,
+            ...(lensCount !== undefined ? { lensCount } : {}),
             api: udpApi,
           };
         }
@@ -839,29 +897,22 @@ export async function autoDetectDeviceType(
     const channelNum = capabilities?.support?.channelNum ?? 1;
     const model = deviceInfo.type?.trim();
     const normalizedModel = model ? model.trim() : undefined;
-    const isMultifocalByModel = normalizedModel
-      ? isDualLenseModel(normalizedModel)
-      : false;
-    const channelNumValue =
-      typeof channelNum === "string"
-        ? Number.parseInt(channelNum, 10)
-        : channelNum;
-    const hasDualLensChannelCount =
-      (channelNumValue === 2 || channelNumValue === 3) &&
-      Number.isFinite(channelNumValue);
-    const isMultifocal = isMultifocalByModel || hasDualLensChannelCount;
+    const klass = classifyMultiChannelDevice({
+      model: normalizedModel,
+      channelNum: Number(channelNum),
+      support: capabilities?.support,
+    });
+    const isMultifocal = klass === "multifocal";
     const hasBattery = capabilities?.capabilities?.hasBattery === true;
     // Battery cams need idleDisconnect; AC-powered UDP cams (Elite
     // Floodlight WiFi) don't and benefit from staying connected.
     udpApi.setIdleDisconnect(hasBattery);
 
     if (isMultifocal) {
-      const detectionMethod = isMultifocalByModel
-        ? "model match"
-        : "channelNum fallback";
       logger?.log?.(
-        `[AutoDetect] UDP (${udpDiscoveryMethod}) connection successful. Detected multi-focal device (${detectionMethod}: model=${normalizedModel ?? "unknown"}, channelNum=${channelNum}, hasBattery=${hasBattery}).`,
+        `[AutoDetect] UDP (${udpDiscoveryMethod}) connection successful. Detected multi-focal device (model=${normalizedModel ?? "unknown"}, channelNum=${channelNum}, hasBattery=${hasBattery}).`,
       );
+      const lensCount = await resolveLensCount(udpApi);
       return {
         type: "multifocal",
         transport: "udp",
@@ -870,6 +921,7 @@ export async function autoDetectDeviceType(
         deviceInfo,
         ...(hostNetworkInfo ? { hostNetworkInfo } : {}),
         channelNum,
+        ...(lensCount !== undefined ? { lensCount } : {}),
         hasBattery,
         api: udpApi,
       };
@@ -1143,29 +1195,21 @@ export async function autoDetectDeviceType(
       `[AutoDetect] TCP connection successful. channelNum=${effectiveChannelNum}${support ? "" : " (support probe failed)"}, model=${model ?? "unknown"}${deviceInfo ? "" : " (info probe failed)"}`,
     );
 
-    // Check if it's a multi-focal device using the dual lens model map or channelNum fallback
+    // Multifocal needs real evidence (binoCfg flag or dual-lens model); a bare
+    // channelNum of 2-3 is a small NVR / home hub and falls through below.
     const normalizedModel = model ? model.trim() : undefined;
-    const isMultifocalByModel = normalizedModel
-      ? isDualLenseModel(normalizedModel)
-      : false;
-
-    // Also check if channelNum suggests dual lens (2-3 channels)
-    // Handle both number and string types for channelNum
-    const channelNumValue = effectiveChannelNum;
-    const hasDualLensChannelCount =
-      (channelNumValue === 2 || channelNumValue === 3) &&
-      Number.isFinite(channelNumValue);
-
-    // Consider it dual lens if model matches OR if channelNum suggests it
-    const isMultifocal = isMultifocalByModel || hasDualLensChannelCount;
+    const isMultifocal =
+      classifyMultiChannelDevice({
+        model: normalizedModel,
+        channelNum: effectiveChannelNum,
+        support,
+      }) === "multifocal";
 
     if (isMultifocal) {
-      const detectionMethod = isMultifocalByModel
-        ? "model match"
-        : "channelNum fallback";
       logger?.log?.(
-        `[AutoDetect] Detected multi-focal device (${detectionMethod}: model=${normalizedModel ?? "unknown"}, channelNum=${channelNum})`,
+        `[AutoDetect] Detected multi-focal device (model=${normalizedModel ?? "unknown"}, channelNum=${effectiveChannelNum})`,
       );
+      const lensCount = await resolveLensCount(api);
       // Don't close the API, return it for continued use
       return _tcpWin({
         type: "multifocal" as const,
@@ -1174,6 +1218,7 @@ export async function autoDetectDeviceType(
         ...(deviceInfo ? { deviceInfo } : {}),
         // ...(hostNetworkInfo ? { hostNetworkInfo } : {}),
         channelNum: effectiveChannelNum,
+        ...(lensCount !== undefined ? { lensCount } : {}),
         api,
       });
     }

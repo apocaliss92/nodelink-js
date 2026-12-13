@@ -1,0 +1,17 @@
+{
+  "_status": "SYNTHETIC - unverified - replace with a capture",
+  "_derivedFrom": "Shape documented in ReolinkBaichuanApi.getDualLensChannelInfo: TrackMix standalone exposes stream channels 0 (wide) and 1 (tele); motion/controls only on channel 0. Not captured from a real device.",
+  "deviceInfo": { "type": "Reolink TrackMix PoE" },
+  "support": { "channelNum": 2, "items": [{ "ledCtrl": 1, "binoCfg": 0 }] },
+  "dualLensInfo": {
+    "isDualLens": true,
+    "dualLensType": "single_motion",
+    "model": "Reolink TrackMix PoE",
+    "streamChannelCount": 2,
+    "logicalChannelCount": 1,
+    "channels": [
+      { "channel": 0, "lensType": "wide", "hasMotion": true },
+      { "channel": 1, "lensType": "telephoto", "hasMotion": false }
+    ]
+  }
+}
