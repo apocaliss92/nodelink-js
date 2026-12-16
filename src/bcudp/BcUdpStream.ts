@@ -179,7 +179,17 @@ class AckLatency {
   }
 }
 
-export type BcUdpStreamOptions =
+/** Options shared by every BCUDP connection mode. */
+export interface BcUdpStreamCommonOptions {
+  /**
+   * Receive silence (ms) after which a connected session is treated as dead
+   * and closed. Default {@link BCUDP_DEAD_PEER_MS}; `0` disables the check.
+   */
+  deadPeerTimeoutMs?: number;
+}
+
+/** How a BCUDP session reaches the camera (discovery by UID, or direct). */
+export type BcUdpStreamModeOptions =
   | {
       /** Local discovery via UID (typical for battery cameras). */
       mode: "uid";
@@ -223,6 +233,9 @@ export type BcUdpStreamOptions =
       clientId: number;
       cameraId: number;
     };
+
+export type BcUdpStreamOptions = BcUdpStreamCommonOptions &
+  BcUdpStreamModeOptions;
 
 export type BcUdpDiscoveryMethod =
   | "local-broadcast"
@@ -369,6 +382,18 @@ export const BCUDP_RX_STALL_MS = 5_000;
  */
 export const BCUDP_HOL_STALL_MS = 1_500;
 
+/**
+ * Receive silence after which a connected session is treated as dead and
+ * closed (see `deadPeerTimeoutMs`). A live session is never this quiet: the
+ * camera sends keepalives every few seconds while we are logged in, and it
+ * advertises the same 60 s as its own heartbeat timeout (`<hbt>60000</hbt>`
+ * in D2C_C_R). When a battery camera falls asleep, or drops off the network,
+ * without sending D2C_DISC, nothing arrives any more — yet the ACK (10 ms) and
+ * heartbeat (1 s) timers would keep transmitting forever (~125 datagrams/s),
+ * which keeps the camera's radio busy and drains its battery.
+ */
+export const BCUDP_DEAD_PEER_MS = 60_000;
+
 /** Health snapshot of a BCUDP session (see `getSessionDiagnostics`). */
 export interface BcUdpSessionDiagnostics {
   sessionAgeMs: number | undefined;
@@ -456,6 +481,8 @@ export class BcUdpStream extends EventEmitter<{
   private lastAckRxPacketId: number | undefined;
   /** Set when the camera sent D2C_DISC (it, not us, ended the session). */
   private discFromCameraAtMs: number | undefined;
+  /** Set once the session was closed because the camera went silent. */
+  private deadPeerClosed = false;
   /** One log per stall; re-armed when the stalled condition clears. */
   private ackWindowStallLogged = false;
   private rxSilenceStallLogged = false;
@@ -1760,7 +1787,9 @@ export class BcUdpStream extends EventEmitter<{
     this.resendTimer = setIntervalNode(() => {
       try {
         this.resendOutstanding();
-        this.checkStalls(Date.now());
+        const now = Date.now();
+        this.checkStalls(now);
+        this.checkDeadPeer(now);
       } catch (e) {
         this.emit("error", e instanceof Error ? e : new Error(String(e)));
       }
@@ -1980,6 +2009,39 @@ export class BcUdpStream extends EventEmitter<{
     } else if (!rxSilent) {
       this.rxSilenceStallLogged = false;
     }
+  }
+
+  /**
+   * Closes the session when nothing at all has been received for
+   * `deadPeerTimeoutMs` (default {@link BCUDP_DEAD_PEER_MS}). Unlike the
+   * diagnostics in `checkStalls`, this acts: without it the 10 ms ACK and 1 s
+   * heartbeat timers keep sending to a camera that is gone or asleep, forever.
+   * Emits `error` (only if someone listens, so it never throws) and closes,
+   * like a D2C_DISC from the camera.
+   */
+  private checkDeadPeer(now: number): void {
+    if (this.deadPeerClosed || !this.sock) return;
+    const timeoutMs = this.opts.deadPeerTimeoutMs ?? BCUDP_DEAD_PEER_MS;
+    if (!(timeoutMs > 0)) return;
+    const since = this.lastRxAtMs ?? this.connectedAtMs;
+    if (since === undefined || now - since < timeoutMs) return;
+    this.deadPeerClosed = true;
+    const silentMs = now - since;
+    const age =
+      this.connectedAtMs !== undefined ? now - this.connectedAtMs : undefined;
+    this.discoveryLogger?.warn?.(
+      `[BcUdpStream] camera silent for ${silentMs}ms (dead peer), closing session sessionAgeMs=${age}`,
+    );
+    this.emit("debug", "dead_peer_close", { silentMs, sessionAgeMs: age });
+    if (this.listenerCount("error") > 0) {
+      this.emit(
+        "error",
+        new Error(
+          `BCUDP peer silent for ${silentMs}ms (dead peer${this.sid != null ? ` sid=${this.sid}` : ""}), session closed`,
+        ),
+      );
+    }
+    void this.close();
   }
 
   private resendOutstanding(): void {

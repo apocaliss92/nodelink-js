@@ -4656,6 +4656,13 @@ export class ReolinkBaichuanApi {
    * @param enabled - true to enable idle disconnect, false to disable
    */
   setIdleDisconnect(enabled: boolean): void {
+    // Persist it in the options every new socket is created from: the general
+    // socket is re-created by `reconnectGeneralSocket()` (e.g. on every wake of
+    // a battery camera) and pooled sockets are built from `clientOptions` too.
+    // Setting it only on the current client lost it on the first reconnect, so
+    // a battery camera then stayed connected (awake) until it ended the session.
+    (this.clientOptions as { idleDisconnect?: boolean }).idleDisconnect =
+      enabled;
     this.client.setIdleDisconnect(enabled);
     this.logger.debug?.(`[ReolinkBaichuanApi] setIdleDisconnect: ${enabled}`);
   }
